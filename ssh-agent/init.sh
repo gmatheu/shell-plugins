@@ -57,8 +57,9 @@ ssh_agent_activate_current() {
   fi
 }
 ssh_agent_activate_interactive() {
-  # ssh_agent_list | gum choose | xargs -o -I {} ssh_agent_activate_current {}
-  ssh_agent_activate_current $(ssh_agent_list | fzf)
+  ### Activates an existing agent selected with fzf. An argument is used as the initial filter (e.g: saci mod)
+  query=${1:-''}
+  ssh_agent_activate_current $(ssh_agent_list | fzf --query "$query")
 }
 
 ssh_agent_list() {
@@ -92,11 +93,39 @@ ssh_agent_add_identities() {
 }
 
 ssh_agent_add_identity() {
+  ### Adds an identity to the agent selected with fzf. An argument is used as the initial filter (e.g: saa id_)
+  query=${1:-''}
   ssh_agent_list_identities
   echo "------------"
-  for identity in $(find "$SSH_HOME"/ -type f -not -name '*.pub' -not -name 'known_*' -printf '%f\n' | fzf); do
+  for identity in $(find "$SSH_HOME"/ -type f -not -name '*.pub' -not -name 'known_*' -printf '%f\n' | fzf --query "$query"); do
     ssh-add "$SSH_HOME/$identity"
     _ssh_agent_save_identities "$SSH_HOME/$identity"
+  done
+}
+
+ssh_agent_remove_identity() {
+  ### Removes an identity from the current agent selected with fzf. An argument is used as the initial filter (e.g: sad id_)
+  query=${1:-''}
+  ssh_agent_list_identities
+  ssh-add -l >/dev/null 2>&1
+  if [ $? -ne 0 ]; then
+    return 1
+  fi
+  echo "------------"
+  identities_file="$SSH_AGENT_IDENTITIES.$(cat "${SSH_AGENT_ACTIVE}")"
+  ssh-add -L | while read -r type blob comment; do
+    identity=''
+    for saved in $(cat "$identities_file" 2>/dev/null); do
+      [ "$(cut -d ' ' -f 2 "$saved.pub" 2>/dev/null)" = "$blob" ] && { identity=$saved; break; }
+    done
+    echo "${comment}|${identity}|${blob}"
+  done | fzf --query "$query" --delimiter='|' --with-nth=2,1 | while IFS='|' read -r comment identity blob; do
+    ssh-add -L | grep -F -- " ${blob} " | ssh-add -d - >/dev/null
+    echo "Removed ${identity:-$comment}"
+    if [ -n "$identity" ]; then
+      grep -v -x -F -- "$identity" "$identities_file" >"$identities_file.tmp"
+      mv -f "$identities_file.tmp" "$identities_file"
+    fi
   done
 }
 
